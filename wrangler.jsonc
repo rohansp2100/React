@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "react",
+  "name": "React",
   "compatibility_date": "2026-12-12",
   "assets": {
     "directory": "./dist",
