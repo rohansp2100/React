@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { supabase } from './lib/supabase';
+import { supabase, isSupabaseConfigured } from './lib/supabase';
 
 interface Contact {
   id: string;
@@ -24,6 +24,11 @@ export default function App() {
 
   // 1. READ: Fetch all rows from Supabase
   const fetchContacts = async () => {
+    if (!isSupabaseConfigured) {
+      setLoading(false);
+      return;
+    }
+
     setLoading(true);
     const { data, error: fetchError } = await supabase
       .from('contacts')
@@ -42,6 +47,19 @@ export default function App() {
   useEffect(() => {
     fetchContacts();
   }, []);
+
+  if (!isSupabaseConfigured) {
+    return (
+      <main style={{ maxWidth: 600, margin: '40px auto', fontFamily: 'system-ui', color: '#991b1b' }}>
+        <h2>Supabase Environment Variables Missing</h2>
+        <p>
+          Ensure <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> are set in{' '}
+          <strong>Cloudflare Settings → Builds → Build variables</strong> (and <code>.env.local</code> locally), then
+          redeploy.
+        </p>
+      </main>
+    );
+  }
 
   const resetForm = () => {
     setName('');
@@ -65,7 +83,6 @@ export default function App() {
     setSaving(true);
 
     if (editingId) {
-      // Update existing row
       const { error: updateError } = await supabase
         .from('contacts')
         .update({
@@ -82,7 +99,6 @@ export default function App() {
         await fetchContacts();
       }
     } else {
-      // Insert new row
       const { error: insertError } = await supabase.from('contacts').insert([
         {
           name: name.trim(),
