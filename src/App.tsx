@@ -6,7 +6,7 @@ export default function App() {
   return (
     <main style={{ display: 'grid', placeItems: 'center', minHeight: '100vh', fontFamily: 'system-ui' }}>
       <div style={{ textAlign: 'center' }}>
-        <h1>Hi</h1>
+        <h1>Hi this is Rohan's React Project</h1>
         <p style={{ color: '#666', fontSize: '0.9rem' }}>
           Supabase client: {isSupabaseReady ? 'Connected & ready' : 'Not configured'}
         </p>
