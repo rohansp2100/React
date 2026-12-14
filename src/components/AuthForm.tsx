@@ -1,130 +1,354 @@
 import { useState, type FormEvent } from 'react';
 import { supabase } from '../lib/supabase';
+import { resolveLoginEmail, type ErpRole } from '../types/erp';
 
-export default function AuthForm() {
+export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => void }) {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
-  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [department, setDepartment] = useState('Plant Operations');
+  const [requestedRole, setRequestedRole] = useState<Exclude<ErpRole, 'SuperAdmin'>>('Admin');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
 
-  const handleAuth = async (e: FormEvent) => {
+  const ensureProfileExists = async (
+    userId: string,
+    email: string,
+    rawUsername: string,
+    displayFullName: string,
+    role: ErpRole,
+    dept: string
+  ) => {
+    const { data: existing } = await supabase
+      .from('erp_profiles')
+      .select('id')
+      .eq('id', userId)
+      .maybeSingle();
+
+    if (!existing) {
+      await supabase.from('erp_profiles').insert([
+        {
+          id: userId,
+          username: rawUsername,
+          email,
+          full_name: displayFullName,
+          role,
+          department: dept,
+          is_active: true,
+        },
+      ]);
+    }
+  };
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    setMessage(null);
 
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    const cleanUser = username.trim();
+    if (!cleanUser || password.length < 6) {
+      setError('Enter a valid username/email and a password of at least 6 characters.');
       return;
     }
 
     setLoading(true);
+    const email = resolveLoginEmail(cleanUser);
+    const isDefaultSuperAdmin =
+      cleanUser.toLowerCase() === 'superadmin' && password === 'admin@123';
 
-    if (mode === 'signup') {
-      const { data, error: signUpError } = await supabase.auth.signUp({
-        email: email.trim(),
-        password,
-      });
-
-      if (signUpError) {
-        setError(signUpError.message);
-      } else if (!data.session) {
-        setMessage('Account created! Please check your email inbox to confirm your address, then sign in.');
-        setMode('signin');
-      }
-    } else {
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
+    if (mode === 'signin') {
+      const { data, error: signInError } = await supabase.auth.signInWithPassword({
+        email,
         password,
       });
 
       if (signInError) {
+        // Auto-provision SuperAdmin on very first login with SuperAdmin / admin@123
+        if (isDefaultSuperAdmin) {
+          const { data: signUpData, error: bootstrapError } = await supabase.auth.signUp({
+            email,
+            password,
+          });
+
+          if (bootstrapError || !signUpData.user) {
+            setError(bootstrapError?.message || 'Could not initialize SuperAdmin account.');
+            setLoading(false);
+            return;
+          }
+
+          await ensureProfileExists(
+            signUpData.user.id,
+            email,
+            'SuperAdmin',
+            'Plant Super Administrator',
+            'SuperAdmin',
+            'Executive Command'
+          );
+          onAuthenticated();
+          setLoading(false);
+          return;
+        }
+
         setError(signInError.message);
+        setLoading(false);
+        return;
       }
+
+      if (data.user) {
+        await ensureProfileExists(
+          data.user.id,
+          email,
+          isDefaultSuperAdmin ? 'SuperAdmin' : cleanUser,
+          isDefaultSuperAdmin ? 'Plant Super Administrator' : cleanUser,
+          isDefaultSuperAdmin ? 'SuperAdmin' : 'Operator',
+          isDefaultSuperAdmin ? 'Executive Command' : 'Production'
+        );
+        onAuthenticated();
+      }
+    } else {
+      if (cleanUser.toLowerCase() === 'superadmin') {
+        setError('The username "SuperAdmin" is reserved.');
+        setLoading(false);
+        return;
+      }
+
+      const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+        email,
+        password,
+      });
+
+      if (signUpError || !signUpData.user) {
+        setError(signUpError?.message || 'Registration failed.');
+        setLoading(false);
+        return;
+      }
+
+      if (!signUpData.session) {
+        setError(
+          'Disable "Confirm email" in Supabase → Authentication → Providers → Email for instant login, or verify your inbox.'
+        );
+        setLoading(false);
+        return;
+      }
+
+      await ensureProfileExists(
+        signUpData.user.id,
+        email,
+        cleanUser,
+        fullName.trim() || cleanUser,
+        requestedRole,
+        department
+      );
+      onAuthenticated();
     }
 
     setLoading(false);
   };
 
+  const fillSuperAdmin = () => {
+    setMode('signin');
+    setUsername('SuperAdmin');
+    setPassword('admin@123');
+    setError(null);
+  };
+
   return (
-    <main style={{ maxWidth: 400, margin: '80px auto', padding: '0 16px', fontFamily: 'system-ui' }}>
-      <div style={{ border: '1px solid #ddd', borderRadius: 10, padding: 24 }}>
-        <h1 style={{ marginTop: 0 }}>{mode === 'signin' ? 'Sign In' : 'Create Account'}</h1>
-        <p style={{ color: '#555', fontSize: '0.9rem', marginBottom: 20 }}>
-          {mode === 'signin'
-            ? 'Sign in to access your Contacts Directory dashboard.'
-            : 'Register to start managing your personal Contacts Directory.'}
-        </p>
+    <main
+      style={{
+        minHeight: '100vh',
+        display: 'grid',
+        placeItems: 'center',
+        padding: 16,
+        background:
+          'radial-gradient(circle at top right, rgba(245, 158, 11, 0.12), transparent 45%), var(--bg-app)',
+      }}
+    >
+      <div className="card" style={{ width: '100%', maxWidth: 430, padding: 28 }}>
+        {/* Industrial Brand Header */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
+          <div
+            style={{
+              width: 40,
+              height: 40,
+              borderRadius: 8,
+              background: 'var(--accent)',
+              color: 'var(--accent-text)',
+              display: 'grid',
+              placeItems: 'center',
+              fontWeight: 800,
+              fontSize: '1.2rem',
+            }}
+          >
+            NX
+          </div>
+          <div>
+            <h1 style={{ margin: 0, fontSize: '1.35rem', letterSpacing: '0.02em' }}>NEXIS ERP</h1>
+            <span style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>
+              Industrial Manufacturing & Operations Control
+            </span>
+          </div>
+        </div>
+
+        {/* Mode Switcher Tabs */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 6,
+            background: 'var(--bg-input)',
+            padding: 4,
+            borderRadius: 8,
+            marginBottom: 18,
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setMode('signin');
+              setError(null);
+            }}
+            style={{
+              background: mode === 'signin' ? 'var(--bg-card)' : 'transparent',
+              borderColor: mode === 'signin' ? 'var(--border)' : 'transparent',
+            }}
+          >
+            Sign In
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('signup');
+              setError(null);
+            }}
+            style={{
+              background: mode === 'signup' ? 'var(--bg-card)' : 'transparent',
+              borderColor: mode === 'signup' ? 'var(--border)' : 'transparent',
+            }}
+          >
+            Register Staff
+          </button>
+        </div>
 
         {error && (
-          <div style={{ background: '#fee2e2', color: '#991b1b', padding: 10, borderRadius: 6, marginBottom: 14 }}>
+          <div
+            style={{
+              background: 'rgba(239, 68, 68, 0.15)',
+              border: '1px solid #991b1b',
+              color: '#fca5a5',
+              padding: 10,
+              borderRadius: 6,
+              marginBottom: 14,
+              fontSize: '0.88rem',
+            }}
+          >
             {error}
           </div>
         )}
 
-        {message && (
-          <div style={{ background: '#dcfce7', color: '#166534', padding: 10, borderRadius: 6, marginBottom: 14 }}>
-            {message}
+        <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 12 }}>
+          <div>
+            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 4 }}>
+              Username or Work Email
+            </label>
+            <input
+              type="text"
+              placeholder={mode === 'signin' ? 'SuperAdmin or username' : 'e.g. anil.kumar'}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              required
+              style={{ width: '100%' }}
+            />
           </div>
-        )}
 
-        <form onSubmit={handleAuth} style={{ display: 'grid', gap: 12 }}>
-          <input
-            type="email"
-            placeholder="Email address"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            required
-            style={{ padding: 10 }}
-          />
-          <input
-            type="password"
-            placeholder="Password (min 6 characters)"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            minLength={6}
-            required
-            style={{ padding: 10 }}
-          />
-          <button type="submit" disabled={loading} style={{ padding: '10px 16px', cursor: 'pointer', fontWeight: 600 }}>
-            {loading ? 'Please wait...' : mode === 'signin' ? 'Sign In' : 'Sign Up'}
+          {mode === 'signup' && (
+            <>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 4 }}>
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Anil Kumar"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  required
+                  style={{ width: '100%' }}
+                />
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 4 }}>
+                    Access Role
+                  </label>
+                  <select
+                    value={requestedRole}
+                    onChange={(e) => setRequestedRole(e.target.value as Exclude<ErpRole, 'SuperAdmin'>)}
+                    style={{ width: '100%' }}
+                  >
+                    <option value="Admin">Admin (Supervisor)</option>
+                    <option value="Operator">Operator (Shop Floor)</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 4 }}>
+                    Department
+                  </label>
+                  <select value={department} onChange={(e) => setDepartment(e.target.value)} style={{ width: '100%' }}>
+                    <option value="Plant Operations">Plant Operations</option>
+                    <option value="CNC & Machining">CNC & Machining</option>
+                    <option value="Warehouse & Logistics">Warehouse & Logistics</option>
+                    <option value="Quality Control">Quality Control</option>
+                  </select>
+                </div>
+              </div>
+            </>
+          )}
+
+          <div>
+            <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 4 }}>
+              Password
+            </label>
+            <input
+              type="password"
+              placeholder="••••••••"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+              style={{ width: '100%' }}
+            />
+          </div>
+
+          <button type="submit" disabled={loading} className="btn-primary" style={{ marginTop: 4, padding: 10 }}>
+            {loading
+              ? 'Authenticating...'
+              : mode === 'signin'
+              ? 'Access Nexis Console'
+              : 'Create Staff Account'}
           </button>
         </form>
 
-        <div style={{ marginTop: 16, textAlign: 'center', fontSize: '0.9rem' }}>
-          {mode === 'signin' ? (
-            <>
-              Don&apos;t have an account?{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signup');
-                  setError(null);
-                  setMessage(null);
-                }}
-                style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', padding: 0 }}
-              >
-                Sign Up
-              </button>
-            </>
-          ) : (
-            <>
-              Already have an account?{' '}
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signin');
-                  setError(null);
-                  setMessage(null);
-                }}
-                style={{ background: 'none', border: 'none', color: '#2563eb', cursor: 'pointer', padding: 0 }}
-              >
-                Sign In
-              </button>
-            </>
-          )}
-        </div>
+        {/* Quick SuperAdmin Fill Helper */}
+        {mode === 'signin' && (
+          <div
+            style={{
+              marginTop: 18,
+              paddingTop: 14,
+              borderTop: '1px solid var(--border)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              fontSize: '0.8rem',
+              color: 'var(--text-muted)',
+            }}
+          >
+            <span>
+              Root Access: <strong style={{ color: 'var(--text-primary)' }}>SuperAdmin</strong>
+            </span>
+            <button type="button" onClick={fillSuperAdmin} style={{ padding: '4px 10px', fontSize: '0.78rem' }}>
+              Auto-fill SuperAdmin
+            </button>
+          </div>
+        )}
       </div>
     </main>
   );
