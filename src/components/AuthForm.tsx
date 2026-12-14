@@ -14,7 +14,7 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
 
   const ensureProfileExists = async (
     userId: string,
-    email: string,
+    internalEmail: string,
     rawUsername: string,
     displayFullName: string,
     role: ErpRole,
@@ -31,7 +31,7 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
         {
           id: userId,
           username: rawUsername,
-          email,
+          email: internalEmail,
           full_name: displayFullName,
           role,
           department: dept,
@@ -46,27 +46,31 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
     setError(null);
 
     const cleanUser = username.trim();
-    if (!cleanUser || password.length < 6) {
-      setError('Enter a valid username/email and a password of at least 6 characters.');
+    if (!/^[a-zA-Z0-9._-]{3,30}$/.test(cleanUser)) {
+      setError('Username must be 3–30 characters (letters, numbers, dots, underscores, or hyphens).');
+      return;
+    }
+    if (password.length < 6) {
+      setError('Password must be at least 6 characters.');
       return;
     }
 
     setLoading(true);
-    const email = resolveLoginEmail(cleanUser);
+    const internalEmail = resolveLoginEmail(cleanUser);
     const isDefaultSuperAdmin =
       cleanUser.toLowerCase() === 'superadmin' && password === 'admin@123';
 
     if (mode === 'signin') {
       const { data, error: signInError } = await supabase.auth.signInWithPassword({
-        email,
+        email: internalEmail,
         password,
       });
 
       if (signInError) {
-        // Auto-provision SuperAdmin on very first login with SuperAdmin / admin@123
+        // Auto-create SuperAdmin on first login with SuperAdmin / admin@123
         if (isDefaultSuperAdmin) {
           const { data: signUpData, error: bootstrapError } = await supabase.auth.signUp({
-            email,
+            email: internalEmail,
             password,
           });
 
@@ -78,7 +82,7 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
 
           await ensureProfileExists(
             signUpData.user.id,
-            email,
+            internalEmail,
             'SuperAdmin',
             'Plant Super Administrator',
             'SuperAdmin',
@@ -89,7 +93,7 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
           return;
         }
 
-        setError(signInError.message);
+        setError('Invalid username or password.');
         setLoading(false);
         return;
       }
@@ -97,7 +101,7 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
       if (data.user) {
         await ensureProfileExists(
           data.user.id,
-          email,
+          internalEmail,
           isDefaultSuperAdmin ? 'SuperAdmin' : cleanUser,
           isDefaultSuperAdmin ? 'Plant Super Administrator' : cleanUser,
           isDefaultSuperAdmin ? 'SuperAdmin' : 'Operator',
@@ -113,27 +117,29 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
       }
 
       const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
-        email,
+        email: internalEmail,
         password,
       });
 
       if (signUpError || !signUpData.user) {
-        setError(signUpError?.message || 'Registration failed.');
+        setError(
+          signUpError?.message.includes('already registered')
+            ? 'This username is already taken.'
+            : signUpError?.message || 'Registration failed.'
+        );
         setLoading(false);
         return;
       }
 
       if (!signUpData.session) {
-        setError(
-          'Disable "Confirm email" in Supabase → Authentication → Providers → Email for instant login, or verify your inbox.'
-        );
+        setError('Turn OFF "Confirm email" in Supabase → Authentication → Providers → Email for instant username login.');
         setLoading(false);
         return;
       }
 
       await ensureProfileExists(
         signUpData.user.id,
-        email,
+        internalEmail,
         cleanUser,
         fullName.trim() || cleanUser,
         requestedRole,
@@ -164,7 +170,6 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
       }}
     >
       <div className="card" style={{ width: '100%', maxWidth: 430, padding: 28 }}>
-        {/* Industrial Brand Header */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
           <div
             style={{
@@ -189,7 +194,6 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
           </div>
         </div>
 
-        {/* Mode Switcher Tabs */}
         <div
           style={{
             display: 'grid',
@@ -225,7 +229,7 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
               borderColor: mode === 'signup' ? 'var(--border)' : 'transparent',
             }}
           >
-            Register Staff
+            Register User
           </button>
         </div>
 
@@ -248,13 +252,14 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
         <form onSubmit={handleSubmit} style={{ display: 'grid', gap: 12 }}>
           <div>
             <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 4 }}>
-              Username or Work Email
+              Username
             </label>
             <input
               type="text"
-              placeholder={mode === 'signin' ? 'SuperAdmin or username' : 'e.g. anil.kumar'}
+              placeholder={mode === 'signin' ? 'SuperAdmin' : 'e.g. anil_kumar'}
               value={username}
               onChange={(e) => setUsername(e.target.value)}
+              autoComplete="username"
               required
               style={{ width: '100%' }}
             />
@@ -278,15 +283,15 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: 4 }}>
-                    Access Role
+                    Role
                   </label>
                   <select
                     value={requestedRole}
                     onChange={(e) => setRequestedRole(e.target.value as Exclude<ErpRole, 'SuperAdmin'>)}
                     style={{ width: '100%' }}
                   >
-                    <option value="Admin">Admin (Supervisor)</option>
-                    <option value="Operator">Operator (Shop Floor)</option>
+                    <option value="Admin">Admin</option>
+                    <option value="Operator">Operator</option>
                   </select>
                 </div>
                 <div>
@@ -313,6 +318,7 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
               placeholder="••••••••"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
               required
               style={{ width: '100%' }}
             />
@@ -322,12 +328,11 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
             {loading
               ? 'Authenticating...'
               : mode === 'signin'
-              ? 'Access Nexis Console'
-              : 'Create Staff Account'}
+              ? 'Sign In to Nexis'
+              : 'Create Account'}
           </button>
         </form>
 
-        {/* Quick SuperAdmin Fill Helper */}
         {mode === 'signin' && (
           <div
             style={{
@@ -342,7 +347,7 @@ export default function AuthForm({ onAuthenticated }: { onAuthenticated: () => v
             }}
           >
             <span>
-              Root Access: <strong style={{ color: 'var(--text-primary)' }}>SuperAdmin</strong>
+              Default Root: <strong style={{ color: 'var(--text-primary)' }}>SuperAdmin</strong>
             </span>
             <button type="button" onClick={fillSuperAdmin} style={{ padding: '4px 10px', fontSize: '0.78rem' }}>
               Auto-fill SuperAdmin

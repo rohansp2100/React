@@ -50,10 +50,11 @@ export interface PersonnelRecord {
   designation: string;
 }
 
-// Maps a username (like "SuperAdmin") to an internal email if user types a plain username
-export function resolveLoginEmail(identifier: string): string {
-  const clean = identifier.trim();
-  if (clean.includes('@')) return clean.toLowerCase();
-  const slug = clean.toLowerCase().replace(/[^a-z0-9._-]/g, '');
-  return `${slug}@nexis.erp`;
+// Internally converts a username into a valid Supabase Auth identifier
+export function resolveLoginEmail(username: string): string {
+  const slug = username
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '');
+  return `${slug}@nexis.app`;
 }
